@@ -1,0 +1,196 @@
+// // This is your Prisma schema file,
+// // learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// // Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// // Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+// generator client {
+//   provider = "prisma-client-js"
+// }
+
+// datasource db {
+//   provider = "postgresql"
+//   url      = env("DATABASE_URL")
+// }
+
+// model User {
+//   id       String @id @default(uuid())
+//   name     String
+//   email    String @unique
+//   number   String @unique
+//   password String
+//   OnRampTransaction OnRampTransaction[]
+//   Balance Balance[]
+// }
+
+// model Merchant {
+//   id      String @id @default(uuid())
+//   email   String @unique
+//   name    String
+//   auth_type AuthType
+// }
+
+// model OnRampTransaction {
+//   id String @id @default(uuid())
+//   provider String
+//   status OnRampStatus
+//   amount Int
+//   token String @unique
+//   createdAt DateTime
+//   userId String
+//   user User @relation(fields: [userId], references: [id])
+// }
+
+// model Balance {
+//   id String @id @default(uuid())
+//   userId String @unique
+//   amount Int
+//   locked Int
+//   user User @relation(fields: [userId], references: [id])
+// }
+
+// enum OnRampStatus {
+//   Success
+//   Processing
+//   Failed
+// }
+
+// enum AuthType {
+//   Gmail
+//   Github
+// }
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          String              @id @default(uuid())
+  name        String?
+  email       String              @unique
+  number      String?             @unique
+  password    String?
+  balance     Balance? // One-to-one relation
+  onRamps     OnRampTransaction[]
+  withdrawals WithdrawalRequest[]
+  createdAt   DateTime            @default(now())
+
+  @@index([email])
+}
+
+model Balance {
+  id     String @id @default(uuid())
+  userId String @unique // Enforce one-to-one
+  amount Int    @default(0) // cents/paise
+  locked Int    @default(0)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model OnRampTransaction {
+  id        String       @id @default(uuid())
+  provider  String
+  status    OnRampStatus
+  amount    Int
+  token     String       @unique
+  createdAt DateTime     @default(now())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model WithdrawalRequest {
+  id        String           @id @default(uuid())
+  userId    String
+  amount    Int // amount to withdraw (cents/paise)
+  currency  String           @default("INR")
+  status    WithdrawalStatus @default(Pending)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  attempts  Int              @default(0)
+  lockToken String? // optional lock token (if using distributed lock)
+  bankTxnId String?          @unique // One-to-one with BankTransaction
+  metadata  Json?
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bankTxn   BankTransaction? @relation(fields: [bankTxnId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Bank {
+  id            String   @id @default(uuid())
+  name          String
+  slug          String   @unique
+  webhookSecret String?
+  createdAt     DateTime @default(now())
+
+  // Relations
+  transactions  BankTransaction[]
+  webhookEvents BankWebhookEvent[]
+
+  @@index([slug])
+}
+
+model BankTransaction {
+  id            String       @id @default(uuid())
+  bankId        String?
+  providerTxnId String?      @unique // External bank transaction id should be unique
+  amount        Int
+  currency      String       @default("INR")
+  status        BankTxStatus
+  rawResponse   Json?
+  createdAt     DateTime     @default(now())
+
+  // Relations
+  bank       Bank?              @relation(fields: [bankId], references: [id])
+  withdrawal WithdrawalRequest? // One-to-one reverse relation
+
+  @@index([providerTxnId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model BankWebhookEvent {
+  id         String   @id @default(uuid())
+  bankId     String
+  eventType  String
+  payload    Json
+  receivedAt DateTime @default(now())
+
+  bank Bank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+
+  @@index([bankId])
+  @@index([eventType])
+  @@index([receivedAt])
+}
+
+enum OnRampStatus {
+  Success
+  Processing
+  Failed
+}
+
+enum WithdrawalStatus {
+  Pending
+  Processing
+  Completed
+  Failed
+  Cancelled
+}
+
+enum BankTxStatus {
+  Initiated
+  Success
+  Failed
+  Reversed
+}
